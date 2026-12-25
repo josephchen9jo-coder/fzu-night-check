@@ -150,9 +150,8 @@ main{grid-template-columns:minmax(0,1fr) 258px;gap:16px}
 @media(max-width:1020px){
 main{grid-template-columns:1fr}
 aside{position:static;grid-row:1}
-.progress,.infotip,.wxbody.folded{display:none}
-.wxhead{cursor:pointer;padding:14px var(--p)}
-.wxhead .mob{display:flex}
+.progress,.infotip{display:none}
+.wxhead{padding:14px var(--p)}
 .wxbody{display:grid;grid-template-columns:1fr 1fr;padding:0 var(--p) 12px}
 .wxbody .help{grid-column:1/-1}
 .scene{right:-20px;height:85%;mask-image:linear-gradient(to right,transparent 25%,black 69%)}
@@ -186,7 +185,6 @@ h2,.wxhead strong{font-size:16px}
 .wxhead{padding:14px 15px}
 .wxbody{display:block}
 .wxbody .tick{min-height:44px}
-.wxbody.folded{display:none}
 .panel{border-radius:14px}
 .batch{height:32px;padding:0 9px}
 .count{font-size:11px;padding:3px 7px}
@@ -302,8 +300,8 @@ body{font-size:16px}
 <button class="jump" id="jumpTask">检查项目确认<span id="checkCount"></span><i data-icon="right"></i></button>
 </section>
 <section class="panel" id="wechat">
-<button class="wxhead flex" id="wxhead" data-icon="wx" aria-controls="wxbody"><strong>微信照片上传提醒</strong><em id="wxcount"></em><span class="mob" data-icon="down"></span></button>
-<div class="wxbody" id="wxbody"><p class="help">请在微信中发送以下照片，发送后勾选。此清单不写入 PDF。</p></div>
+<h2 class="wxhead flex" id="wxhead" data-icon="wx"><strong>微信照片上传提醒</strong><em id="wxcount" aria-live="polite"></em></h2>
+<div class="wxbody" id="wxbody"><p class="help">请在微信中发送以下照片并逐项勾选。全部勾选后才能导出 PDF。此清单不写入 PDF。</p></div>
 </section>
 <div class="infotip flex help" data-icon="info">点击相机图标添加照片。照片按办公室顺序附在 PDF 末尾，每张标注对应的场所。</div>
 </aside>
@@ -319,6 +317,7 @@ const pdfName=record=>record.date.replace(/-/g,'')+reportTitle+'.pdf'
 // A4, in points. All PDF resources are built on the device, including Chinese
 // glyphs and the Unicode character map. No fonts, images or notes are uploaded.
 function pdfFile(record){
+ if(missingWechat(record).length)throw new Error('微信照片尚未全部勾选')
  const W=595.28,H=841.89,L=46,R=W-L,B=H-43
  const bytes=new TextEncoder(), enc=x=>typeof x==='string'?bytes.encode(x):x
  const objs=[null,null,null], pages=[],fonts=[],cache=new Map()
@@ -540,7 +539,7 @@ const wechat=['306 茶杯开盖照片','多功能厅上锁照片','青年之家�
 function blank(){
  const now=new Date()
  return {date:[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-'),time:'22:00',name:'',memo:'',
- rows:rooms.map(()=>({use:0,lock:0,note:'',photos:[]})),checks:Array(9).fill(false),wx:Array(5).fill(false)}
+ rows:rooms.map(()=>({use:0,lock:0,note:'',photos:[]})),checks:Array(9).fill(false),wx:wechat.map(()=>false)}
 }
 let s=blank(),db,saveTimer,toastTimer,pending=0,rev=0,dirty=false,loading=true
 const modal=$('modal')
@@ -570,7 +569,7 @@ function init(){
  function done(data){
   if(finished)return
   finished=true;loading=false
-  if(data&&data.rows?.length===rooms.length){s=data;s.rows.forEach(r=>{delete r.light});toast('已恢复 '+s.date+' 的本机草稿')}
+  if(data&&data.rows?.length===rooms.length){s=data;s.wx=wechat.map((_,i)=>data.wx?.[i]===true);s.rows.forEach(r=>{delete r.light});toast('已恢复 '+s.date+' 的本机草稿')}
   draw()
   saved(db?(data?'已保存至本机':'本机自动保存'):'本机未保存，请及时导出',!!db)
  }
@@ -615,7 +614,7 @@ $('jumpRow').onclick=firstRow;$('jumpTask').onclick=firstTask
 function progress(){
  const a=s.rows.filter(complete).length,b=s.checks.filter(Boolean).length,c=s.wx.filter(Boolean).length,p=Math.round((a+b)*100/22)+'%'
  $('roomCount').textContent=a+' / 13';$('checkCount').textContent=b+' / 9';$('taskCount').textContent='已确认 '+b+' / 9'
- $('percent').textContent=p;$('bar').style.width=p;$('mobileTotal').textContent=(a+b)+' / 22';$('wxcount').textContent=c+' / 5'
+ $('percent').textContent=p;$('bar').style.width=p;$('mobileTotal').textContent=(a+b)+' / 22';$('wxcount').textContent=c+' / '+wechat.length
 }
 function dates(){
  $('dayText').textContent=s.date?s.date.replaceAll('-',' / '):'选择日期'
@@ -672,15 +671,6 @@ function draw(){
  wechat.forEach((text,i)=>makeTick($('wxbody'),'wx',i,text))
  progress();dates()
 }
-function fold(on){
- $('wxbody').classList.toggle('folded',on)
- $('wxhead').setAttribute('aria-expanded',String(!on))
- $('wxhead').querySelector('.mob').style.transform=on?'':'rotate(180deg)'
-}
-const small=matchMedia('(max-width:1020px)')
-fold(small.matches)
-small.addEventListener('change',()=>fold(small.matches))
-$('wxhead').onclick=()=>{if(small.matches)fold(!$('wxbody').classList.contains('folded'))}
 $('summary').onclick=()=>openBox('巡查进度','<p>办公室巡查　'+$('roomCount').textContent+'</p><p>检查项目确认　'+$('checkCount').textContent+'</p><p class="help">点击下方按钮可跳到未完成的位置。</p>',[['办公室巡查',firstRow],['检查项目',firstTask,true]])
 $('batch').onclick=()=>{
  openBox('批量填写','<p class="help">仅填入未选择的项目，保留已有记录。请按实际巡查情况选择。</p><label class="field">使用情况<select id="bUse"><option value="0">保持不变</option><option value="1">无人使用</option><option value="2">有人使用</option></select></label><label class="field">门锁状态<select id="bLock"><option value="0">保持不变</option><option value="1">已锁</option><option value="2">未锁</option></select></label>',[['取消',closeBox],['应用到空白项',()=>{
@@ -741,24 +731,38 @@ function photoBox(i){
 function issue(text,el){
  openBox('请补充记录','<p>'+text+'</p>',[['返回',closeBox],['去填写',()=>{jump(el);if(el.tagName==='INPUT')el.focus({preventScroll:true})},true]])
 }
+function missingWechat(record){
+ return wechat.filter((_,i)=>record.wx?.[i]!==true)
+}
+function requireWechat(){
+ const missing=missingWechat(s)
+ if(!missing.length)return true
+ const go=()=>{
+  jump($('wechat'))
+  $('wx'+wechat.indexOf(missing[0])).focus({preventScroll:true})
+ }
+ const list=missing.map(name=>'<li>'+name+'</li>').join('')
+ openBox('请先确认微信照片','<p>还有 '+missing.length+' 项未勾选。请在微信中发送以下照片，全部勾选后才能导出 PDF。</p><ul style="padding-left:1.5em;margin-top:10px;line-height:1.9">'+list+'</ul>',[['返回',closeBox],['去勾选',go,true]])
+ return false
+}
 function review(){
  if(loading||pending){toast('正在处理，请稍后再导出');return}
+ if(!requireWechat())return
  if(!s.date||!$('date').validity.valid)return issue('请选择有效的巡查日期。',$('date'))
  if(!s.time)return issue('请选择巡查时间。',$('time'))
  if(!s.name.trim())return issue('请先填写巡查人员。',$('name'))
  const n=s.rows.filter(r=>!r.use||!r.lock).length,c=s.checks.filter(v=>!v).length
  const occ=s.rows.map((r,i)=>r.use===2&&!r.photos.length?i:-1).filter(i=>i>=0)
- const wx=s.wx.filter(v=>!v).length
  if(n||c||occ.length){
   let info=''
   if(n)info+='<p>'+n+' 个场所的使用情况或门锁状态未填，导出时会留空。</p>'
   if(c)info+='<p>'+c+' 个检查项目尚未确认，导出时会保留空框。</p>'
   if(occ.length)info+='<p>'+occ.map(i=>rooms[i]).join('、')+' 有人使用，尚未添加照片。</p>'
-  if(wx)info+='<p class="help">另有 '+wx+' 项微信照片提醒未勾选。</p>'
   openBox('导出前核对',info,[[n||c?'继续检查':'补充照片',n?firstRow:c?firstTask:()=>photoBox(occ[0])],['按现状导出',download,true]])
  }else download()
 }
 async function download(){
+ if(!requireWechat())return
  save()
  openBox('正在生成 PDF','正在整理检查记录和照片…',[])
  const version=rev
@@ -767,7 +771,6 @@ async function download(){
  try{
   const blob=pdfFile(s),url=URL.createObjectURL(blob),a=document.createElement('a')
   a.href=url;a.download=pdfName(s)
-  const wx=s.wx.filter(v=>!v).length
   let file=null
   try{
    if(navigator.share&&navigator.canShare){
@@ -775,7 +778,7 @@ async function download(){
     if(navigator.canShare({files:[f]}))file=f
    }
   }catch{}
-  openBox('PDF 已生成','<p class="exportName">'+a.download+'</p><p>'+(file?'点击“分享 PDF”，在系统分享菜单中选择微信或其他应用，无需先保存文件。':'当前浏览器不支持直接分享 PDF，可保存文件后发送。')+'</p>'+(wx?'<p class="danger">还有 '+wx+' 项微信照片提醒未勾选，请记得在微信发送。</p>':'')+'<p id="shareStatus" class="help" role="status"></p>',[])
+  openBox('PDF 已生成','<p class="exportName">'+a.download+'</p><p>'+(file?'点击“分享 PDF”，在系统分享菜单中选择微信或其他应用，无需先保存文件。':'当前浏览器不支持直接分享 PDF，可保存文件后发送。')+'</p><p id="shareStatus" class="help" role="status"></p>',[])
   $('actions').classList.add('fileactions')
   a.className=file?'btn':'btn primary';a.textContent='保存 PDF 文件'
   $('actions').append(a)
